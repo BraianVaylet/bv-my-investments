@@ -50,6 +50,19 @@ export interface OperationDTO {
   /** solo ventas: resultado realizado derivado por replay */
   realized?: number;
   realizedPct?: number;
+  /**
+   * Solo compras de posiciones abiertas: resultado no realizado de esa compra,
+   * (cotización − precio de compra) × unidades, en la moneda de la operación.
+   * Ausente si no hay cotización o si la posición ya está cerrada.
+   */
+  unrealized?: number;
+  unrealizedPct?: number;
+  /** cotización usada para el no realizado, ya expresada en la moneda de la operación */
+  currentPrice?: number;
+  /** la cotización usada está vencida (fuera de TTL, servida desde cache) */
+  quoteStale?: boolean;
+  /** por qué una compra no trae no realizado: posición ya cerrada, o sin cotización disponible */
+  unrealizedMissing?: 'closed' | 'no-quote';
 }
 
 export interface PaginatedDTO<T> {

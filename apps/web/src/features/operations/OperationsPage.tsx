@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Minus, Pencil, Plus, Trash2, TrendingDown, TrendingUp } from 'lucide-react';
 import { useState } from 'react';
 import type { AssetDTO, MasterDTO, OperationDTO, PaginatedDTO } from '@bv/shared';
 import { api, ApiError } from '../../lib/api';
@@ -23,6 +23,53 @@ interface Filters {
   type?: 'buy' | 'sell';
   assetId?: string;
   platformId?: string;
+}
+
+/**
+ * Resultado de una operación:
+ *  - venta: realizado (derivado por replay en el BE, RB-06)
+ *  - compra de posición abierta: no realizado contra la cotización vigente
+ * Si no hay dato, se explica el motivo en vez de mostrar un número inventado.
+ */
+function OperationResult({ op }: { op: OperationDTO }) {
+  const isSell = op.type === 'sell';
+  const value = isSell ? op.realized : op.unrealized;
+  const pct = isSell ? op.realizedPct : op.unrealizedPct;
+
+  if (value === undefined) {
+    const hint = isSell
+      ? 'Resultado no disponible'
+      : op.unrealizedMissing === 'closed'
+        ? 'Posición cerrada'
+        : 'Sin cotización';
+    return (
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-2">
+        <span className="flex items-center gap-1.5 text-xs text-muted">
+          <Minus size={14} aria-hidden="true" />
+          {hint}
+        </span>
+      </div>
+    );
+  }
+
+  const Icon = value > 0 ? TrendingUp : value < 0 ? TrendingDown : Minus;
+  const outcome = value > 0 ? 'Ganancia' : value < 0 ? 'Pérdida' : 'Sin cambio';
+  const label = value === 0 ? outcome : `${outcome} ${isSell ? 'realizada' : 'no realizada'}`;
+
+  return (
+    <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-2">
+      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
+        <SignedAmount value={value}>
+          <Icon size={14} aria-hidden="true" />
+        </SignedAmount>
+        <span className="truncate">{label}</span>
+      </span>
+      <span className="shrink-0 text-right">
+        <SignedAmount value={value}>{fmtMoney(value, op.currencyCode)}</SignedAmount>
+        {pct !== undefined && <span className="ml-1.5 text-xs text-muted">{fmtPct(pct)}</span>}
+      </span>
+    </div>
+  );
 }
 
 export function OperationsPage() {
@@ -119,6 +166,7 @@ export function OperationsPage() {
         <div className="space-y-2">
           {query.data.items.map((op) => (
             <Card key={op.id} className="py-3">
+              {/* Identidad de la operación + acciones */}
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -132,43 +180,47 @@ export function OperationsPage() {
                     {op.platformName}
                     {op.createdByName ? ` · ${op.createdByName}` : ''}
                   </p>
-                  {op.type === 'sell' && op.realized !== undefined && (
-                    <p className="mt-0.5 text-xs">
-                      Resultado:{' '}
-                      <SignedAmount value={op.realized}>
-                        {fmtMoney(op.realized, op.currencyCode)} ({fmtPct(op.realizedPct)})
-                      </SignedAmount>
-                    </p>
-                  )}
                 </div>
-                <div className="shrink-0 text-right">
-                  <p className="text-xs tabular-nums text-muted">
-                    {fmtUnits(op.units)} × {fmtMoney(op.unitPrice, op.currencyCode)}
-                  </p>
-                  <p className="font-semibold tabular-nums">
-                    {fmtMoney(op.total, op.currencyCode)}
-                  </p>
-                  <div className="mt-1 flex justify-end">
-                    <IconButton
-                      label="Editar operación"
-                      tone="primary"
-                      onClick={() => {
-                        setEditing(op);
-                        setFormOpen(true);
-                      }}
-                    >
-                      <Pencil size={15} />
-                    </IconButton>
-                    <IconButton
-                      label="Borrar operación"
-                      tone="danger"
-                      onClick={() => setDeleting(op)}
-                    >
-                      <Trash2 size={15} />
-                    </IconButton>
-                  </div>
+                <div className="flex shrink-0">
+                  <IconButton
+                    label="Editar operación"
+                    tone="primary"
+                    onClick={() => {
+                      setEditing(op);
+                      setFormOpen(true);
+                    }}
+                  >
+                    <Pencil size={15} />
+                  </IconButton>
+                  <IconButton
+                    label="Borrar operación"
+                    tone="danger"
+                    onClick={() => setDeleting(op)}
+                  >
+                    <Trash2 size={15} />
+                  </IconButton>
                 </div>
               </div>
+
+              {/* Números de la operación: lo pactado a la izquierda, el total a la derecha */}
+              <div className="mt-2 flex items-baseline justify-between gap-2">
+                <span className="truncate text-xs tabular-nums text-muted">
+                  {fmtUnits(op.units)} × {fmtMoney(op.unitPrice, op.currencyCode)}
+                  {op.currentPrice !== undefined && (
+                    <> · hoy {fmtMoney(op.currentPrice, op.currencyCode)}</>
+                  )}
+                </span>
+                <span className="shrink-0 font-semibold tabular-nums">
+                  {fmtMoney(op.total, op.currencyCode)}
+                </span>
+              </div>
+
+              {/* Ganancia / pérdida */}
+              <OperationResult op={op} />
+
+              {op.quoteStale && (
+                <p className="mt-1 text-right text-[11px] text-muted">Cotización desactualizada</p>
+              )}
               {op.notes && <p className="mt-2 text-xs italic text-muted">{op.notes}</p>}
             </Card>
           ))}

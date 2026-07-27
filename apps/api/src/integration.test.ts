@@ -258,6 +258,18 @@ describe('maestros y activos (F2/F3)', () => {
     expect(sell.realized).toBe(5000); // (60000 - 50000) × 0.5
     expect(sell.realizedPct).toBe(20);
   });
+
+  it('sin cotización, la compra abierta informa el motivo en vez de un no realizado falso', async () => {
+    const ops = await app.inject({
+      method: 'GET',
+      url: `/api/operations?type=buy`,
+      headers: auth(),
+    });
+    expect(ops.statusCode).toBe(200);
+    const buy = ops.json().items[0];
+    expect(buy.unrealized).toBeUndefined();
+    expect(buy.unrealizedMissing).toBe('no-quote'); // la posición sigue abierta, falta el precio
+  });
 });
 
 describe('portfolio y settings (F6/F9)', () => {
