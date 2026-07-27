@@ -2,11 +2,22 @@ import type { FastifyInstance } from 'fastify';
 import { Types } from 'mongoose';
 import { operationCreateSchema, operationFiltersSchema, operationUpdateSchema } from '@bv/shared';
 import { AppError } from '../../core/errors';
-import { replay, validateOps, type CorporateEventInput, type ReplayOp } from '../../core/position';
+import { UNIT_EPS } from '../../core/money';
+import {
+  replay,
+  validateOps,
+  type CorporateEventInput,
+  type ReplayOp,
+  type SellEvent,
+} from '../../core/position';
 import { loadCorporateEvents } from '../corporate-events/routes';
 import { Asset } from '../../models/asset.model';
 import { Operation } from '../../models/operation.model';
-import { toOperationDTO } from './dto';
+import { getSettings } from '../../models/settings.model';
+import { convert } from '../portfolio/service';
+import { getFx } from '../quotes/fx';
+import { getQuotes, toProviderAsset } from '../quotes/service';
+import { toOperationDTO, type BuyMark } from './dto';
 
 /** Trae las operaciones de un activo como input del motor de cálculo. */
 async function loadReplayOps(assetId: string): Promise<ReplayOp[]> {
@@ -57,6 +68,71 @@ async function assertCurrencyConsistent(assetId: string, currencyId: string, exc
   }
 }
 
+const assetIdOf = (doc: any): string => String(doc.assetId?._id ?? doc.assetId);
+
+/**
+ * Resultado por operación para el listado:
+ *  - ventas: realizado derivado por replay del activo (RB-06)
+ *  - compras de posiciones abiertas: no realizado de esa compra puntual,
+ *    (cotización vigente − precio pagado) × unidades, en la moneda de la operación
+ *
+ * Todo lo que falte (set inconsistente, cotización, FX) degrada a "sin dato";
+ * el listado nunca se rompe por esto.
+ */
+async function deriveResults(docs: any[]) {
+  const sellEventByOp = new Map<string, SellEvent>();
+  const buyMarkByOp = new Map<string, BuyMark>();
+
+  const openAssetIds = new Set<string>();
+  const closedAssetIds = new Set<string>();
+  for (const assetId of new Set(docs.map(assetIdOf))) {
+    try {
+      const state = replay(await loadReplayOps(assetId), await loadCorporateEvents(assetId));
+      for (const ev of state.sellEvents) sellEventByOp.set(ev.opId, ev);
+      (state.units > UNIT_EPS ? openAssetIds : closedAssetIds).add(assetId);
+    } catch {
+      // set inconsistente: se omite el resultado, no se rompe el listado
+    }
+  }
+
+  const buys = docs.filter((d) => d.type === 'buy');
+  if (buys.length === 0) return { sellEventByOp, buyMarkByOp };
+
+  // El no realizado solo tiene sentido sobre lo que todavía se tiene en cartera.
+  for (const doc of buys.filter((d) => closedAssetIds.has(assetIdOf(d)))) {
+    buyMarkByOp.set(doc.id, { kind: 'missing', reason: 'closed' });
+  }
+  const openBuys = buys.filter((d) => openAssetIds.has(assetIdOf(d)));
+  if (openBuys.length === 0) return { sellEventByOp, buyMarkByOp };
+
+  const assets = await Asset.find({ _id: { $in: [...openAssetIds] } }).populate([
+    'instrumentTypeId',
+    'quoteCurrencyId',
+  ]);
+  const [quotes, fx] = await Promise.all([
+    getQuotes(assets.map((a) => toProviderAsset(a))),
+    getSettings().then((s) => getFx(s.fxKind)),
+  ]);
+
+  for (const doc of openBuys) {
+    const quote = quotes.get(assetIdOf(doc));
+    const opCurrency =
+      typeof doc.currencyId === 'object' && doc.currencyId ? doc.currencyId.code : undefined;
+    const currentPrice =
+      quote && (opCurrency === 'ARS' || opCurrency === 'USD')
+        ? convert(quote.price, quote.currency, opCurrency, fx?.value ?? null)
+        : null;
+    buyMarkByOp.set(
+      doc.id,
+      currentPrice === null || !quote
+        ? { kind: 'missing', reason: 'no-quote' }
+        : { kind: 'quote', currentPrice, stale: quote.stale },
+    );
+  }
+
+  return { sellEventByOp, buyMarkByOp };
+}
+
 export async function operationsRoutes(app: FastifyInstance) {
   app.get('/operations', async (request) => {
     const q = operationFiltersSchema.parse(request.query);
@@ -80,24 +156,12 @@ export async function operationsRoutes(app: FastifyInstance) {
       Operation.countDocuments(filter),
     ]);
 
-    // Resultado realizado por venta: derivado por replay del activo (RB-06).
-    const sellAssetIds = [
-      ...new Set(
-        docs.filter((d) => d.type === 'sell').map((d) => String(d.assetId._id ?? d.assetId)),
-      ),
-    ];
-    const eventsByOp = new Map<string, import('../../core/position').SellEvent>();
-    for (const assetId of sellAssetIds) {
-      try {
-        const state = replay(await loadReplayOps(assetId), await loadCorporateEvents(assetId));
-        for (const ev of state.sellEvents) eventsByOp.set(ev.opId, ev);
-      } catch {
-        // set inconsistente: se omite el realizado, no se rompe el listado
-      }
-    }
+    const { sellEventByOp, buyMarkByOp } = await deriveResults(docs);
 
     return {
-      items: docs.map((d) => toOperationDTO(d, undefined, eventsByOp.get(d.id))),
+      items: docs.map((d) =>
+        toOperationDTO(d, undefined, sellEventByOp.get(d.id), buyMarkByOp.get(d.id)),
+      ),
       page: q.page,
       limit: q.limit,
       total,

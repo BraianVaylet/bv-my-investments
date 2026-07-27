@@ -226,3 +226,7 @@ Inicia primero con los funcionales, prioriza el orden para aprovechar los tokens
 7. En la pagina operations agrega un icono a los filtros indicando que son desplegables.
 8. En la pagina del activo, cambiar el botón actualizar por iconografía
 9. En la pagina settings agregar alguna iconografía que acompañe el titulo de cada bloque.
+
+-----------------------
+
+3. En la pagina /operations debes mostrar en cada operacion si esta esta generando ganancia o perdida. Puedes redistribuir la informacion actual de cada operacion para que se visualice correctamente. Crea una branch feature/BV-INV-0007 y crea un PR contra main
