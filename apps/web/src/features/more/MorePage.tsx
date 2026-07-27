@@ -85,6 +85,8 @@ export function MorePage() {
         BV Invest registra y calcula sobre tus operaciones. La información y señales que muestra son
         informativas y no constituyen asesoramiento financiero.
       </p>
+
+      <p className="mt-2 text-center text-xs text-dim">v{__APP_VERSION__}</p>
     </div>
   );
 }
