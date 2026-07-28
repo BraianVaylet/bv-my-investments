@@ -47,6 +47,24 @@ const PROVIDER_FIELDS = [
   { key: 'argentinadatos', hint: 'FCI: tipo:nombre (ej. mercadoDinero:Fima Premium)' },
 ];
 
+/** El nombre del tipo es un maestro editable: se compara flexible (CEDEAR, Cedear, "CEDEAR ARG"…). */
+function isCedearType(types: MasterDTO[], instrumentTypeId: string): boolean {
+  const name = types.find((t) => t.id === instrumentTypeId)?.name ?? '';
+  return name.toLowerCase().includes('cedear');
+}
+
+/**
+ * En Yahoo el papel local lleva sufijo .BA (AAPL → AAPL.BA); sin él resuelve la
+ * acción de NYSE, que cotiza en otra moneda y a otro precio. Para CEDEAR se
+ * precarga el símbolo al tipear el ticker o elegir el tipo, salvo que el usuario
+ * ya haya escrito el suyo.
+ */
+function withSuggestedYahoo(form: AssetForm, types: MasterDTO[]): AssetForm {
+  const suggestion =
+    form.ticker && isCedearType(types, form.instrumentTypeId) ? `${form.ticker}.BA` : '';
+  return { ...form, providerSymbols: { ...form.providerSymbols, yahoo: suggestion } };
+}
+
 export function AssetsAdminPage() {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
@@ -54,6 +72,8 @@ export function AssetsAdminPage() {
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<AssetDTO | null>(null);
   const [form, setForm] = useState<AssetForm>(emptyForm);
+  // Una vez que el usuario escribe su símbolo de Yahoo, la sugerencia deja de pisarlo.
+  const [yahooTouched, setYahooTouched] = useState(false);
 
   const query = useQuery({
     queryKey: ['assets', 'admin', search],
@@ -109,12 +129,16 @@ export function AssetsAdminPage() {
     setCreating(false);
     setEditing(null);
     setForm(emptyForm);
+    setYahooTouched(false);
     save.reset();
   };
 
   const openEdit = (a: AssetDTO) => {
     setEditing(a);
-    setForm({
+    // El símbolo ya guardado es del usuario: la sugerencia no lo toca.
+    const touched = Boolean(a.providerSymbols.yahoo);
+    setYahooTouched(touched);
+    const loaded: AssetForm = {
       ticker: a.ticker,
       name: a.name,
       instrumentTypeId: a.instrumentTypeId,
@@ -123,6 +147,16 @@ export function AssetsAdminPage() {
       providerSymbols: Object.fromEntries(
         Object.entries(a.providerSymbols).filter(([, v]) => v !== undefined),
       ) as Record<string, string>,
+    };
+    // CEDEAR viejo sin símbolo cargado: se propone igual, así se puede corregir al vuelo.
+    setForm(touched ? loaded : withSuggestedYahoo(loaded, types.data ?? []));
+  };
+
+  /** Cambios que mueven la sugerencia de Yahoo: ticker y tipo de instrumento. */
+  const updateForm = (patch: Partial<AssetForm>) => {
+    setForm((f) => {
+      const next = { ...f, ...patch };
+      return yahooTouched ? next : withSuggestedYahoo(next, types.data ?? []);
     });
   };
 
@@ -207,7 +241,7 @@ export function AssetsAdminPage() {
             <Field label="Ticker">
               <Input
                 value={form.ticker}
-                onChange={(e) => setForm((f) => ({ ...f, ticker: e.target.value.toUpperCase() }))}
+                onChange={(e) => updateForm({ ticker: e.target.value.toUpperCase() })}
                 required
               />
             </Field>
@@ -223,7 +257,7 @@ export function AssetsAdminPage() {
             <Field label="Tipo de instrumento">
               <Select
                 value={form.instrumentTypeId}
-                onChange={(e) => setForm((f) => ({ ...f, instrumentTypeId: e.target.value }))}
+                onChange={(e) => updateForm({ instrumentTypeId: e.target.value })}
                 required
               >
                 <option value="">Tipo…</option>
@@ -272,12 +306,13 @@ export function AssetsAdminPage() {
                 <Field key={p.key} label={`${p.key} — ${p.hint}`}>
                   <Input
                     value={form.providerSymbols[p.key] ?? ''}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      if (p.key === 'yahoo') setYahooTouched(true);
                       setForm((f) => ({
                         ...f,
                         providerSymbols: { ...f.providerSymbols, [p.key]: e.target.value },
-                      }))
-                    }
+                      }));
+                    }}
                   />
                 </Field>
               ))}
