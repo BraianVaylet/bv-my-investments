@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellOff, BellRing, ChevronLeft, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { AssetDTO, SignalRuleDTO } from '@bv/shared';
+import type { AssetDTO, SignalRuleDTO, SignalThresholdType } from '@bv/shared';
 import { api, ApiError } from '../../lib/api';
 import { fmtNumber } from '../../lib/format';
 import { PageHeader } from '../../components/Layout';
@@ -27,7 +27,7 @@ interface RuleForm {
   nature: 'buy' | 'sell';
   scope: 'global' | 'asset';
   assetId: string;
-  thresholdType: 'percent' | 'price';
+  thresholdType: SignalThresholdType;
   direction: 'above' | 'below';
   value: string;
   currency: 'ARS' | 'USD';
@@ -45,10 +45,23 @@ const emptyForm: RuleForm = {
   currency: 'USD',
 };
 
+const isAvgPriceThreshold = (t: SignalThresholdType) =>
+  t === 'avg-buy-price' || t === 'avg-sell-price';
+
 function ruleSummary(r: SignalRuleDTO): string {
   const target = r.scope === 'global' ? 'Todas las posiciones' : (r.assetTicker ?? 'Un activo');
-  const metric = r.thresholdType === 'percent' ? 'rendimiento vs PPC' : `precio en ${r.currency}`;
   const dir = r.direction === 'above' ? 'supera' : 'cae debajo de';
+
+  if (isAvgPriceThreshold(r.thresholdType)) {
+    const ref =
+      r.thresholdType === 'avg-buy-price'
+        ? 'tu precio promedio de compra (PPC)'
+        : 'tu precio promedio de venta (PPV)';
+    const margin = r.value > 0 ? ` en más de ${fmtNumber(r.value)}%` : '';
+    return `${target} · cuando el precio ${dir} ${ref}${margin}`;
+  }
+
+  const metric = r.thresholdType === 'percent' ? 'rendimiento vs PPC' : `precio en ${r.currency}`;
   const value =
     r.thresholdType === 'percent'
       ? `${fmtNumber(r.value)}%`
@@ -148,7 +161,7 @@ export function SignalRulesPage() {
       {query.data && query.data.length === 0 && (
         <EmptyState
           title="Sin reglas de señal"
-          hint='Ej: "Vender BTC" cuando el precio supera 100.000 USD, o "Comprar" cuando el rendimiento cae debajo de -20%.'
+          hint='Ej: "Vender BTC" cuando el precio supera 100.000 USD, o "Recomprar" cuando el precio cae 5% debajo de tu precio promedio de venta.'
           action={<Button onClick={() => setCreating(true)}>Crear regla</Button>}
         />
       )}
@@ -266,6 +279,8 @@ export function SignalRulesPage() {
               >
                 <option value="percent">% de rendimiento vs PPC</option>
                 <option value="price">Precio fijo en una moneda</option>
+                <option value="avg-buy-price">Precio promedio de compra (PPC)</option>
+                <option value="avg-sell-price">Precio promedio de venta (PPV)</option>
               </Select>
             </Field>
             <Field label="Condición">
@@ -275,14 +290,43 @@ export function SignalRulesPage() {
                   setForm({ ...form, direction: e.target.value as RuleForm['direction'] })
                 }
               >
-                <option value="above">Cuando supera el umbral</option>
-                <option value="below">Cuando cae debajo</option>
+                {isAvgPriceThreshold(form.thresholdType) ? (
+                  <>
+                    <option value="above">Cuando el precio lo supera</option>
+                    <option value="below">Cuando el precio cae debajo</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="above">Cuando supera el umbral</option>
+                    <option value="below">Cuando cae debajo</option>
+                  </>
+                )}
               </Select>
             </Field>
           </div>
 
+          {isAvgPriceThreshold(form.thresholdType) && (
+            <p className="-mt-1 text-xs text-muted">
+              Compara la cotización contra{' '}
+              {form.thresholdType === 'avg-buy-price'
+                ? 'tu PPC (precio promedio de compra)'
+                : 'tu PPV (precio promedio de venta)'}
+              . El margen es cuánto tiene que alejarse para disparar: 0 = apenas lo cruza.
+              {form.thresholdType === 'avg-sell-price' &&
+                ' También aplica a posiciones ya cerradas.'}
+            </p>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
-            <Field label={form.thresholdType === 'percent' ? 'Umbral (%)' : 'Umbral (precio)'}>
+            <Field
+              label={
+                isAvgPriceThreshold(form.thresholdType)
+                  ? 'Margen (%)'
+                  : form.thresholdType === 'percent'
+                    ? 'Umbral (%)'
+                    : 'Umbral (precio)'
+              }
+            >
               <NumericInput
                 maxDecimals={4}
                 value={form.value}

@@ -164,6 +164,7 @@ Todo lo demás (tenencia, PPC, costo, valor actual, resultados, rendimientos, to
 - RF-8.2 Señal **vender**: rendimiento no realizado > umbral configurable (default 80%).
 - RF-8.3 Extras aprovechando las APIs: cercanía a mínimo/máximo de 52 semanas, variación diaria fuerte (umbral configurable). Se muestran como badges, sin notificaciones push en v1.
 - RF-8.4 Las señales son informativas; la app no recomienda financieramente (disclaimer en UI).
+- RF-8.5 Reglas propias (compra/venta, generales o por activo) con cuatro tipos de umbral: % de rendimiento vs PPC, precio fijo en una moneda, **precio promedio de compra (PPC)** y **precio promedio de venta (PPV)**. En los dos últimos el valor es un margen % sobre el precio de referencia (0 = cruce exacto) y la comparación exige que la cotización esté en la moneda de operación. Las reglas contra el PPV también evalúan posiciones ya cerradas (caso "recomprar si baja del precio al que vendí").
 
 ### M9 — Ajustes
 

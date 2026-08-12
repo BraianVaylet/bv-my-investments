@@ -54,8 +54,18 @@ function quoteToDTO(quote: ResolvedQuote | null) {
   };
 }
 
+export interface LoadPortfolioOptions {
+  forceQuotes?: boolean;
+  /**
+   * Además de las abiertas, cotiza las posiciones cerradas que tuvieron ventas.
+   * Solo lo pide /signals cuando hay reglas contra el PPV (precio promedio de venta);
+   * el resto de las vistas no las muestra y no vale pagarle cotizaciones al proveedor.
+   */
+  quoteClosedWithSales?: boolean;
+}
+
 /** Carga todo lo necesario: replay por activo + quotes de abiertas + FX (doc 02 §5). */
-export async function loadPortfolio(opts: { forceQuotes?: boolean } = {}): Promise<PortfolioData> {
+export async function loadPortfolio(opts: LoadPortfolioOptions = {}): Promise<PortfolioData> {
   const [assets, ops, currencies, settings, eventsByAsset] = await Promise.all([
     Asset.find().populate(['instrumentTypeId', 'quoteCurrencyId']),
     Operation.find().select('type assetId platformId units unitPrice currencyId date createdAt'),
@@ -104,13 +114,15 @@ export async function loadPortfolio(opts: { forceQuotes?: boolean } = {}): Promi
     });
   }
 
-  const open = raw.filter((r) => r.state.units > UNIT_EPS);
-  if (open.length > 0) {
+  const toQuote = raw.filter(
+    (r) => r.state.units > UNIT_EPS || (opts.quoteClosedWithSales && r.state.avgSellPrice > 0),
+  );
+  if (toQuote.length > 0) {
     const quotes = await getQuotes(
-      open.map((r) => toProviderAsset(r.asset)),
+      toQuote.map((r) => toProviderAsset(r.asset)),
       { force: opts.forceQuotes },
     );
-    for (const r of open) r.quote = quotes.get(r.asset.id) ?? null;
+    for (const r of toQuote) r.quote = quotes.get(r.asset.id) ?? null;
   }
 
   const fx = await getFx(settings.fxKind);

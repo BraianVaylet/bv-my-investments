@@ -37,6 +37,11 @@ export interface PositionState {
   units: number;
   /** PPC vigente. 0 si no hay tenencia. */
   avgCost: number;
+  /**
+   * PPV: precio promedio ponderado de venta sobre todas las ventas históricas.
+   * 0 si nunca se vendió. No se resetea al cerrar la posición.
+   */
+  avgSellPrice: number;
   /** capital aún invertido = units × avgCost */
   invested: number;
   /** resultado realizado acumulado */
@@ -99,6 +104,7 @@ export function replay(opsUnsorted: ReplayOp[], events: CorporateEventInput[] = 
   const state: PositionState = {
     units: 0,
     avgCost: 0,
+    avgSellPrice: 0,
     invested: 0,
     realized: 0,
     totalBought: 0,
@@ -113,6 +119,7 @@ export function replay(opsUnsorted: ReplayOp[], events: CorporateEventInput[] = 
       // Ajuste corporativo: unidades × factor, PPC ÷ factor. Invertido invariante.
       state.units *= factor;
       state.avgCost = factor !== 0 ? state.avgCost / factor : state.avgCost;
+      state.avgSellPrice = factor !== 0 ? state.avgSellPrice / factor : state.avgSellPrice;
       state.totalBought *= factor;
       state.totalSold *= factor;
       for (const key of Object.keys(state.unitsByPlatform)) {
@@ -150,7 +157,11 @@ export function replay(opsUnsorted: ReplayOp[], events: CorporateEventInput[] = 
       });
       state.realized += realized;
       state.units -= op.units;
-      state.totalSold += op.units;
+      // PPV ponderado por unidades vendidas (ajustadas por eventos corporativos)
+      const newTotalSold = state.totalSold + op.units;
+      state.avgSellPrice =
+        (state.totalSold * state.avgSellPrice + op.units * op.unitPrice) / newTotalSold;
+      state.totalSold = newTotalSold;
       if (op.platformId) {
         state.unitsByPlatform[op.platformId] =
           (state.unitsByPlatform[op.platformId] ?? 0) - op.units;

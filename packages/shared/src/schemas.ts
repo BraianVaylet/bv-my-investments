@@ -113,6 +113,21 @@ export const corporateEventSchema = z.object({
 
 // ---------------------------------------------------------------- reglas de señal
 
+export const SIGNAL_THRESHOLD_TYPES = [
+  'percent',
+  'price',
+  'avg-buy-price',
+  'avg-sell-price',
+] as const;
+
+export type SignalThresholdType = (typeof SIGNAL_THRESHOLD_TYPES)[number];
+
+/** Umbrales relativos a un precio promedio de la posición: `value` es un margen %. */
+export const AVG_PRICE_THRESHOLD_TYPES: readonly SignalThresholdType[] = [
+  'avg-buy-price',
+  'avg-sell-price',
+];
+
 export const signalRuleSchema = z
   .object({
     name: z.string().trim().min(1, 'Requerido').max(60),
@@ -122,8 +137,14 @@ export const signalRuleSchema = z
     /** general (todas las posiciones abiertas) o por activo */
     scope: z.enum(['global', 'asset']),
     assetId: z.string().optional(),
-    /** percent: rendimiento no realizado vs PPC (%) · price: precio actual en una moneda */
-    thresholdType: z.enum(['percent', 'price']),
+    /**
+     * percent: rendimiento no realizado vs PPC (%)
+     * price: precio actual en una moneda
+     * avg-buy-price: precio actual vs PPC (precio promedio de compra)
+     * avg-sell-price: precio actual vs PPV (precio promedio de venta)
+     * En los dos últimos `value` es el margen % sobre el precio de referencia (0 = cruce exacto).
+     */
+    thresholdType: z.enum(SIGNAL_THRESHOLD_TYPES),
     /** dispara cuando el valor supera (above) o cae debajo (below) del umbral */
     direction: z.enum(['above', 'below']),
     value: z.number(),
@@ -136,6 +157,13 @@ export const signalRuleSchema = z
     }
     if (d.thresholdType === 'price' && !d.currency) {
       ctx.addIssue({ code: 'custom', path: ['currency'], message: 'Elegí la moneda del umbral' });
+    }
+    if (AVG_PRICE_THRESHOLD_TYPES.includes(d.thresholdType) && d.value < 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['value'],
+        message: 'El margen no puede ser negativo (la dirección ya define el lado)',
+      });
     }
   });
 
