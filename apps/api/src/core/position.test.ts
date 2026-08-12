@@ -112,6 +112,22 @@ describe('replay — WAC', () => {
     expect(s.avgCost).toBeCloseTo(expectedAvg, 6);
   });
 
+  it('PPV: promedio ponderado de las ventas, sin resetear al cerrar la posición', () => {
+    const s = replay([
+      op('buy', 30, 100, '2024-01-01'),
+      op('sell', 10, 200, '2024-02-01'),
+      op('sell', 20, 300, '2024-03-01'),
+    ]);
+    expect(s.units).toBe(0);
+    expect(s.avgCost).toBe(0); // posición cerrada
+    expect(s.avgSellPrice).toBe((10 * 200 + 20 * 300) / 30);
+  });
+
+  it('sin ventas el PPV queda en cero', () => {
+    const s = replay([op('buy', 10, 100, '2024-01-01')]);
+    expect(s.avgSellPrice).toBe(0);
+  });
+
   it('unidades por plataforma se netean para distribución', () => {
     const a: ReplayOp = { ...op('buy', 10, 100, '2024-01-01'), platformId: 'p1' };
     const b: ReplayOp = { ...op('buy', 5, 100, '2024-02-01'), platformId: 'p2' };
@@ -169,6 +185,16 @@ describe('replay — eventos corporativos (RB-09)', () => {
     );
     expect(s.units).toBe(0);
     expect(s.realized).toBe((60 - 50) * 20);
+  });
+
+  it('el PPV se ajusta por el evento igual que el PPC', () => {
+    const s = replay(
+      [op('buy', 10, 100, '2024-01-01'), op('sell', 5, 200, '2024-01-15')],
+      [event('2024-02-01', 2)],
+    );
+    // la venta fue a 200 por unidad pre-split → 100 en unidades post-split
+    expect(s.avgSellPrice).toBe(100);
+    expect(s.totalSold).toBe(10); // 5 × 2
   });
 
   it('múltiples eventos se componen en orden', () => {

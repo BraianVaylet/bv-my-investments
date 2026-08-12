@@ -20,13 +20,48 @@ interface Signal {
  * - percent: rendimiento no realizado vs PPC (%) — requiere posición con PPC
  *   y cotización en la misma moneda de operación.
  * - price: precio actual comparado en la moneda de la regla (convierte con FX).
+ * - avg-buy-price / avg-sell-price: precio actual vs PPC / PPV de la posición,
+ *   con un margen % configurable (value = 0 → cruce exacto). Requiere cotización
+ *   en la moneda de operación: los promedios están en esa moneda y convertir
+ *   uno solo de los dos lados daría una comparación falsa.
  */
 function evaluateRules(rules: (SignalRuleDoc & { id: string })[], data: PortfolioData): Signal[] {
   const signals: Signal[] = [];
   const fxValue = data.fx?.value ?? null;
   const open = data.raw.filter((r) => r.state.units > UNIT_EPS && r.quote);
 
+  const evaluateAvgPrice = (rule: SignalRuleDoc & { id: string }, r: RawPosition) => {
+    const quote = r.quote!;
+    if (quote.currency !== r.opCurrencyCode) return;
+    const isBuyRef = rule.thresholdType === 'avg-buy-price';
+    const reference = isBuyRef ? r.state.avgCost : r.state.avgSellPrice;
+    if (!reference || reference <= 0) return; // sin PPC/PPV no hay con qué comparar
+    const margin = Math.abs(rule.value);
+    const threshold =
+      rule.direction === 'above' ? reference * (1 + margin / 100) : reference * (1 - margin / 100);
+    const fired = rule.direction === 'above' ? quote.price > threshold : quote.price < threshold;
+    if (!fired) return;
+    const refLabel = isBuyRef ? 'PPC' : 'PPV';
+    const dirLabel = rule.direction === 'above' ? 'supera' : 'está debajo de';
+    const marginLabel = margin > 0 ? ` +${round2(margin)}%` : '';
+    const diffPct = ((quote.price - reference) / reference) * 100;
+    signals.push({
+      kind: 'custom',
+      nature: rule.nature,
+      ruleName: rule.name,
+      description: rule.description ?? undefined,
+      assetId: r.asset.id,
+      ticker: r.asset.ticker,
+      value: round2(diffPct),
+      message: `Precio ${round2(quote.price)} ${quote.currency} ${dirLabel} el ${refLabel} ${round2(reference)}${marginLabel} (${diffPct > 0 ? '+' : ''}${round2(diffPct)}%)`,
+    });
+  };
+
   const evaluate = (rule: SignalRuleDoc & { id: string }, r: RawPosition) => {
+    if (rule.thresholdType === 'avg-buy-price' || rule.thresholdType === 'avg-sell-price') {
+      evaluateAvgPrice(rule, r);
+      return;
+    }
     const quote = r.quote!;
     let current: number | null;
     let unit: string;
@@ -56,13 +91,21 @@ function evaluateRules(rules: (SignalRuleDoc & { id: string })[], data: Portfoli
     });
   };
 
+  // Las reglas contra el PPV también aplican a posiciones cerradas: el caso típico
+  // es "volver a comprar si baja del precio al que vendí".
+  const closedWithSales = data.raw.filter(
+    (r) => r.state.units <= UNIT_EPS && r.state.avgSellPrice > 0 && r.quote,
+  );
+
   for (const rule of rules) {
     if (!rule.enabled) continue;
+    const candidates =
+      rule.thresholdType === 'avg-sell-price' ? [...open, ...closedWithSales] : open;
     if (rule.scope === 'asset') {
-      const target = open.find((r) => r.asset.id === String(rule.assetId));
+      const target = candidates.find((r) => r.asset.id === String(rule.assetId));
       if (target) evaluate(rule, target);
     } else {
-      for (const r of open) evaluate(rule, r);
+      for (const r of candidates) evaluate(rule, r);
     }
   }
   return signals;
@@ -76,8 +119,10 @@ function evaluateRules(rules: (SignalRuleDoc & { id: string })[], data: Portfoli
 export async function signalsRoutes(app: FastifyInstance) {
   app.get('/signals', async () => {
     const settings = await getSettings();
-    const data = await loadPortfolio();
     const rules = await SignalRule.find({ enabled: true });
+    const data = await loadPortfolio({
+      quoteClosedWithSales: rules.some((r) => r.thresholdType === 'avg-sell-price'),
+    });
     const signals: Signal[] = evaluateRules(rules as any, data);
 
     for (const r of data.raw) {
@@ -87,7 +132,12 @@ export async function signalsRoutes(app: FastifyInstance) {
       const sameCurrency = quote.currency === r.opCurrencyCode;
 
       // RF-8.1: comprar si precio actual < PPC
-      if (settings.buySignalEnabled && sameCurrency && state.avgCost > 0 && quote.price < state.avgCost) {
+      if (
+        settings.buySignalEnabled &&
+        sameCurrency &&
+        state.avgCost > 0 &&
+        quote.price < state.avgCost
+      ) {
         const pct = ((state.avgCost - quote.price) / state.avgCost) * 100;
         signals.push({
           ...base,

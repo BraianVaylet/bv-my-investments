@@ -1,4 +1,4 @@
-import type { DisplayCurrency, FxKind } from './schemas';
+import type { DisplayCurrency, FxKind, SignalThresholdType } from './schemas';
 
 // DTOs que devuelve la API. El FE tipa contra esto.
 
@@ -195,7 +195,7 @@ export interface SignalRuleDTO {
   scope: 'global' | 'asset';
   assetId?: string;
   assetTicker?: string;
-  thresholdType: 'percent' | 'price';
+  thresholdType: SignalThresholdType;
   direction: 'above' | 'below';
   value: number;
   currency?: DisplayCurrency;
